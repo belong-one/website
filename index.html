@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Belong</title>
+<meta name="description" content="Belong helps people find each other. Tell your AI what you're looking for, and meet the people looking for you, only when you both say yes.">
+<link rel="stylesheet" href="ds/tokens.css">
+<link rel="stylesheet" href="ds/belong.css">
+<link rel="stylesheet" href="site.css">
+<link rel="icon" type="image/svg+xml" href="ds/logo/belong-icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="robots" content="noindex">
+<style>
+  /* A light password gate before launch, by the owner's choice: every page asks once, then remembers in this browser.
+     It only hides the page; anyone who reads the source or the plain text files gets past it. */
+  html.gated body > :not(.gate) { display: none !important; }
+  .gate { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: var(--space-6);
+    background: var(--surface-app); }
+  .gate form { width: 100%; max-width: 320px; }
+  .gate img { display: block; height: 30px; width: auto; margin: 0 auto var(--space-8); }
+  /* The wordmark for the ground's theme (the same rule the tokens switch by): ink on light, cream on dark. */
+  .gate .gate-dark { display: none; }
+  :root[data-theme="dark"] .gate .gate-light { display: none; }
+  :root[data-theme="dark"] .gate .gate-dark { display: block; }
+  .gate .input { margin-bottom: var(--space-3); }
+  .gate .text-error { margin: var(--space-3) 0 0; font: var(--text-body-s); }
+</style>
+<script>
+  (() => {
+    // SHA-256 of the password, never the password itself. Computed here rather than with crypto.subtle, which a
+    // page on plain http (the local preview on a phone) doesn't have.
+    const WANT = "9c000e9da53b61e498a4914c00a7e42e7b2e770b0383b2d19fe253b65764746b", KEY = "belong-gate";
+    const sha256 = text => {
+      const primes = [];
+      for (let n = 2; primes.length < 64; n++) if (primes.every(p => n % p)) primes.push(n);
+      const frac = x => ((x - Math.floor(x)) * 2 ** 32) >>> 0, rotr = (x, n) => (x >>> n) | (x << (32 - n));
+      const K = primes.map(p => frac(Math.cbrt(p))), H = primes.slice(0, 8).map(p => frac(Math.sqrt(p)));
+      const bytes = new TextEncoder().encode(text), len = Math.ceil((bytes.length + 9) / 64) * 64;
+      const buf = new Uint8Array(len), view = new DataView(buf.buffer), w = new Array(64);
+      buf.set(bytes); buf[bytes.length] = 0x80; view.setUint32(len - 4, bytes.length * 8);
+      for (let at = 0; at < len; at += 64) {
+        for (let i = 0; i < 64; i++) {
+          if (i < 16) { w[i] = view.getUint32(at + i * 4); continue; }
+          const a = w[i - 15], b = w[i - 2];
+          w[i] = (w[i - 16] + (rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3)) + w[i - 7] + (rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10))) | 0;
+        }
+        let [a, b, c, d, e, f, g, h] = H;
+        for (let i = 0; i < 64; i++) {
+          const t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+          const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+          h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+        }
+        [a, b, c, d, e, f, g, h].forEach((v, i) => { H[i] = (H[i] + v) | 0; });
+      }
+      return H.map(x => (x >>> 0).toString(16).padStart(8, "0")).join("");
+    };
+    try { if (localStorage.getItem(KEY) === WANT) return; } catch (e) {}
+    document.documentElement.classList.add("gated");
+    addEventListener("DOMContentLoaded", () => {
+      const gate = document.createElement("div");
+      gate.className = "gate";
+      gate.innerHTML = '<form><img class="gate-light" src="ds/logo/belong-wordmark-small-ink.svg" alt="Belong" width="90" height="26">' +
+        '<img class="gate-dark" src="ds/logo/belong-wordmark-small-cream.svg" alt="Belong" width="90" height="26">' +
+        '<label class="field-label" for="gate-password">Password</label>' +
+        '<input class="input" id="gate-password" type="password" autocomplete="current-password" required>' +
+        '<button type="submit" class="btn block lg">Enter</button>' +
+        '<p class="text-error" role="alert" hidden>That isn\'t it.</p></form>';
+      document.body.prepend(gate);
+      const field = gate.querySelector("input"), wrong = gate.querySelector("p");
+      field.focus();
+      gate.querySelector("form").addEventListener("submit", e => {
+        e.preventDefault();
+        if (sha256(field.value) !== WANT) { wrong.hidden = false; field.select(); return; }
+        try { localStorage.setItem(KEY, WANT); } catch (e) {}
+        gate.remove();
+        document.documentElement.classList.remove("gated");
+      });
+    });
+  })();
+</script>
+<style>
+  /* The landing page's own parts. Everything shared with the Use page is in site.css. */
+  /* The hero sits in the middle of the web, on one centered column. */
+  .hero { min-height: calc(100svh - 72px); display: flex; align-items: center; padding: var(--space-12) 0 var(--space-24);
+    text-align: center; }
+  .hero .wrap { width: 100%; }
+  .hero h1 { font-size: var(--font-size-display-xl); margin: 0 auto var(--space-6); max-width: 13ch; }
+  .hero .lead { font: var(--text-body-l); color: var(--text-secondary); margin: 0 auto; max-width: 38ch; }
+  @media (max-width: 640px) {
+    .hero { min-height: 0; padding: var(--space-16) 0; }
+    .hero h1 { font-size: var(--font-size-display-l); margin-bottom: var(--space-4); }
+    .hero .lead { font: var(--text-body-m); }
+  }
+
+  /* The background: a cloud of points in three dimensions, coral, periwinkle and mint, each joined to its nearest by
+     faint gray lines, with pulses swelling along some of them in the lines' own gray, tapering at both ends. Drawn on
+     one canvas by the script below: near points and lines larger and darker, far ones smaller and fainter, so it has
+     volume. It turns slowly around its upright axis as the page scrolls, onward whichever way, easing to a stop. Fixed
+     behind the whole page at half opacity, showing through the top bar too. No pause button by the owner's choice;
+     with reduced motion it's drawn once, still, with no pulses. */
+  /* On this page the top bar lets the web show through it (no fill, no blur) and scrolls away with the hero
+     instead of staying pinned, so no text ever passes under it. */
+  .site-top { position: relative; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .web { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; opacity: 0.5; pointer-events: none; }
+
+  /* Hidden details: the words on the left, and the Belong app on a phone on the right. */
+  .hidden-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-16); align-items: center; }
+  @media (max-width: 760px) { .hidden-grid { grid-template-columns: 1fr; gap: var(--space-10); } }
+  .hidden-grid p { color: var(--text-secondary); max-width: 44ch; margin: 0 0 var(--space-4); font: var(--text-body-l); }
+  @media (max-width: 640px) { .hidden-grid p { font: var(--text-body-m); } }
+  /* The ways to use Belong, one story twice on a loop. First the Belong app on a phone, drawn in the app's own
+     look: the person tells their AI what they're looking for; their profile appears, the hidden age in its red band
+     with the Hidden badge; matching starts; their matches come in, they pass on one and say yes to another, and both
+     say yes. Then it swipes to an AI chat window, dark and in the code font, any assistant and no one's brand, using
+     Belong through its connector; then back to the phone. A picture, so it's one image to screen readers. With reduced motion it rests on the phone's profile. */
+  .ways { position: relative; justify-self: stretch; height: 700px; margin: 0; overflow: hidden; }
+  .ways .slide { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px; padding: var(--space-6) var(--space-2); }
+  /* Each way's name above its picture, swiping with it. */
+  .ways .way { margin: 0; font: var(--text-body-l); line-height: 1; color: var(--text-accent); }  /* the size it had, without the paragraph's margin */
+  .ways .s-ai { transform: translateX(115%); }
+  /* Each example casts a hard shadow, offset down and right; it fades out as the example swipes away. */
+  .ways { --cast: 10px 10px 0 color-mix(in srgb, var(--text-primary) 7%, transparent); --none: 0 0 0 transparent; }
+  .ways .phone, .ways .window { box-shadow: var(--cast); }
+  .ways .slide { padding-right: calc(var(--space-2) + 10px); }
+  .phone { width: 300px; max-width: 100%; margin: 0; border: 9px solid var(--surface-inverse);
+    border-radius: 44px; overflow: hidden; background: var(--surface-card); }
+  .phone .bar { display: flex; align-items: center; justify-content: space-between; padding: 10px var(--space-5) 0;
+    font: var(--text-caption); font-weight: 600; }
+  .phone .bar .notch { width: 84px; height: 22px; border-radius: var(--radius-pill); background: var(--surface-inverse); }
+  .phone .top { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4);
+    border-bottom: 1px solid var(--border-subtle); }
+  .phone .top img { height: 17px; width: auto; margin-right: auto; }
+  .phone .top svg { width: 18px; height: 18px; color: var(--text-primary); }
+  .phone .screen { position: relative; height: 500px; overflow: hidden; }
+  .phone .chat, .phone .profile { position: absolute; left: 0; right: 0; }
+  .phone .chat { inset: 0; padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); }
+  .phone .chat .eyebrow { margin-bottom: var(--space-2); color: var(--text-tertiary); }
+  .ways .msg { max-width: 85%; margin: 0; padding: var(--space-2) var(--space-3); border-radius: 18px; font: var(--text-body-s); }
+  .ways .msg.me { align-self: flex-end; background: var(--surface-raised); border-bottom-right-radius: var(--radius-sm); }
+  .ways .msg.ai { align-self: flex-start; background: var(--accent-ai-muted); border-bottom-left-radius: var(--radius-sm); }
+  .phone .turn { display: grid; justify-items: start; }
+  .phone .turn > * { grid-area: 1 / 1; align-self: start; }
+  .ways .typing { display: inline-flex; gap: 4px; padding: var(--space-3); }
+  .ways .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent-ai); }
+  .phone .making { align-self: flex-start; font: var(--text-caption); color: var(--text-ai); }
+  .phone .profile { inset: 0; background: var(--phone-bg); }
+  .phone .hello { background: var(--surface-card); padding: var(--space-4); }
+  .phone .hello-head { display: flex; align-items: center; gap: var(--space-3); }
+  .phone .mono { width: 40px; height: 40px; border-radius: var(--radius-md); background: var(--part-bg); color: var(--text-secondary);
+    display: inline-flex; align-items: center; justify-content: center; font-family: var(--font-display); font-weight: 700; font-size: 18px; }
+  .phone .name { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 21px; line-height: 1.15; }
+  .phone .words { margin: var(--space-3) 0 0; font-family: var(--font-display); font-weight: 500; font-size: 15px; line-height: 1.7; }
+  .phone .word { background: var(--part-bg); border-bottom: 2px solid var(--border-strong); border-radius: var(--radius-sm); padding: 1px 4px;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .ways .facts { padding: var(--space-3) var(--space-4); display: grid; gap: var(--space-2); }
+  .ways .fact { display: grid; grid-template-columns: 76px 1fr; gap: var(--space-2); font: var(--text-body-s); }
+  .ways .fact .label { color: var(--text-tertiary); }
+  .phone .hidden-band { padding: var(--space-3) var(--space-4);
+    background: linear-gradient(var(--accent-error-muted), var(--accent-error-muted)), var(--surface-card); }
+  .phone .hidden-band .head { display: flex; justify-content: space-between; align-items: center; }
+  .phone .hidden-band .body-s { margin-top: var(--space-1); }
+  .phone .hidden-note { display: block; margin-top: var(--space-1); }
+  .phone .live { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); font: var(--text-caption);
+    color: var(--text-secondary); }
+  .phone .peek { position: absolute; left: 0; right: 0; bottom: 0; background: var(--surface-card); border-top: 1px solid var(--border-default);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0; padding: var(--space-3) var(--space-4) var(--space-5); }
+  .phone .peek .handle { display: block; width: 32px; height: 4px; margin: 0 auto var(--space-3); border-radius: var(--radius-pill);
+    background: var(--border-strong); }
+  .phone .peek .slot { display: grid; }
+  .phone .peek .msg { grid-area: 1 / 1; max-width: none; }
+  /* The app's matches: a screen that slides in over the profile, with the phone's tab bar. */
+  .phone .matches { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--phone-bg);
+    transform: translateX(100%); }
+  .phone .list { flex: 1; min-height: 0; overflow: hidden; padding: var(--space-3) var(--space-4); }
+  .phone .list .eyebrow { color: var(--text-tertiary); margin-bottom: var(--space-1); }
+  .ways .grow { display: grid; grid-template-rows: 1fr; }
+  .ways .grow > div { overflow: hidden; min-height: 0; }
+  .phone .mcard { margin-top: var(--space-2); padding: var(--space-3); background: var(--surface-card); border: 1px solid var(--border-default);
+    border-radius: var(--radius-md); display: grid; gap: var(--space-1); }
+  .phone .mcard .fact { grid-template-columns: 70px 1fr; font: var(--text-caption); }
+  .phone .mcard .why { margin: 2px 0 0; font: var(--text-caption); color: var(--text-secondary); }
+  .phone .mcard .end { display: grid; margin-top: var(--space-2); min-height: 30px; }
+  .phone .mcard .end > * { grid-area: 1 / 1; align-self: center; }
+  .phone .mcard .btns { display: flex; gap: var(--space-2); }
+  .phone .mcard .btns .btn { flex: 1; justify-content: center; }
+  .phone .mcard .note { margin: 0; font: var(--text-caption); }
+  .phone .btn { position: relative; }
+  .phone .ring { position: absolute; inset: -3px; border: 2px solid var(--border-accent); border-radius: inherit; opacity: 0; }
+  .phone .tabbar { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--border-subtle); background: var(--phone-bg); }
+  .phone .tabbar span { padding: var(--space-3) 0 var(--space-4); text-align: center; font-family: var(--font-display); font-weight: 700;
+    font-size: 15px; color: var(--text-tertiary); }
+  .phone .tabbar span + span { border-left: 1px solid var(--border-subtle); }
+  .phone .tabbar .on { color: var(--text-primary); background: linear-gradient(var(--accent-muted), transparent 70%); box-shadow: inset 0 2px var(--border-accent); }
+  /* The windows: a desktop app's frame, its title in the middle; the conversation pushed up from the bottom as it grows. */
+  .ways .window { width: 100%; max-width: 440px; height: 520px; display: flex; flex-direction: column; overflow: hidden;
+    background: var(--surface-card); border: 1px solid var(--border-default); border-radius: var(--radius-lg); }
+  .ways .chrome { position: relative; display: flex; align-items: center; justify-content: center; gap: var(--space-2); padding: var(--space-3);
+    border-bottom: 1px solid var(--border-subtle); font: var(--text-body-s); font-weight: 600; }
+  .ways .chrome .lights { position: absolute; left: var(--space-3); display: flex; gap: 6px; }
+  .ways .chrome .lights i { width: 10px; height: 10px; border-radius: 50%; background: var(--part-bg); }
+  .ways .chrome .spark { width: 10px; height: 10px; border-radius: 50%; background: var(--text-primary); }
+  .ways .convo { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 0 var(--space-4) var(--space-2); overflow: hidden; }
+  .ways .convo .grow > div { padding-top: var(--space-3); display: flex; flex-direction: column; }
+  .ways .said { margin: 0; font: var(--text-body-s); }
+  .ways .uses { align-self: flex-start; display: inline-flex; align-items: center; gap: var(--space-2); padding: 4px var(--space-3);
+    border-radius: var(--radius-pill); background: var(--accent-ai-muted); color: var(--text-ai); font: var(--text-caption); }
+  .ways .uses img { height: 11px; width: auto; }
+  .ways .uses + .said { margin-top: var(--space-2); }
+  .ways .card { margin-top: var(--space-2); padding: var(--space-3); border: 1px solid var(--border-default); border-radius: var(--radius-md);
+    display: grid; gap: var(--space-1); background: var(--surface-card); }
+  .ways .card .head { display: flex; justify-content: space-between; align-items: center; }
+  .ways .card .fact { grid-template-columns: 68px 1fr; font: var(--text-caption); }
+  /* The AI window: dark, in the code font, so it reads as a different place from the phone. */
+  .ways .dark { background: var(--surface-inverse); color: var(--text-inverse); border-color: var(--surface-inverse); }
+  .ways .dark, .ways .dark .said, .ways .dark .msg, .ways .dark .chrome, .ways .dark .box, .ways .dark .uses, .ways .dark .label { font-family: var(--font-mono); }
+  .ways .dark .chrome { border-bottom-color: color-mix(in srgb, var(--text-inverse) 12%, transparent); }
+  .ways .dark .chrome .lights i { background: color-mix(in srgb, var(--text-inverse) 25%, transparent); }
+  .ways .dark .chrome .spark { background: var(--accent-ai); }
+  .ways .dark .said, .ways .dark .card { color: var(--text-inverse); }
+  .ways .dark .msg.me { background: color-mix(in srgb, var(--text-inverse) 12%, transparent); color: var(--text-inverse); }
+  .ways .dark .uses { background: transparent; border: 1px solid var(--accent-ai); color: var(--accent-ai); }
+  .ways .dark .card { background: color-mix(in srgb, var(--text-inverse) 6%, transparent); border-color: color-mix(in srgb, var(--text-inverse) 18%, transparent); }
+  .ways .dark .label { color: color-mix(in srgb, var(--text-inverse) 65%, transparent); }
+  .ways .dark .box { border-color: color-mix(in srgb, var(--text-inverse) 22%, transparent); color: color-mix(in srgb, var(--text-inverse) 55%, transparent); }
+  .ways .box { margin: var(--space-2) var(--space-4) var(--space-4); padding: var(--space-2) var(--space-4); border: 1px solid var(--border-default);
+    border-radius: var(--radius-pill); font: var(--text-body-s); color: var(--text-tertiary); }
+  /* At rest (and with reduced motion): the phone's profile and its AI's latest message; the rest away. */
+  .ways .pk1 { opacity: 0; }
+  @media (prefers-reduced-motion: no-preference) {
+    @keyframes s-phone { 0.0% { transform: none; opacity: 1; } 60.97% { transform: none; opacity: 1; } 63.42% { transform: translateX(-115%); opacity: 1; } 63.66% { transform: translateX(-115%); opacity: 0; } 97.32% { transform: translateX(115%); opacity: 0; } 97.56% { transform: translateX(115%); opacity: 1; } 100.0% { transform: none; opacity: 1; } }
+    .ways .s-phone { animation: s-phone 41s cubic-bezier(0.33, 1, 0.68, 1) infinite; }
+    @keyframes s-ai { 0.0% { transform: translateX(115%); } 60.97% { transform: translateX(115%); } 63.42% { transform: none; } 97.56% { transform: none; } 99.99% { transform: translateX(-115%); } }
+    .ways .s-ai { animation: s-ai 41s cubic-bezier(0.33, 1, 0.68, 1) infinite; }
+    @keyframes say1 { 0.0% { opacity: 0; transform: translateY(6px); } 1.22% { opacity: 0; transform: translateY(6px); } 2.2% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .say1 { animation: say1 41s var(--ease-standard) infinite; }
+    @keyframes typing1 { 0.0% { opacity: 0; transform: translateY(6px); } 4.38% { opacity: 0; transform: translateY(6px); } 5.37% { opacity: 1; transform: none; } 8.54% { opacity: 1; transform: none; } 9.51% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .typing1 { animation: typing1 41s var(--ease-standard) infinite; }
+    @keyframes ask { 0.0% { opacity: 0; transform: translateY(6px); } 8.78% { opacity: 0; transform: translateY(6px); } 9.75% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .ask { animation: ask 41s var(--ease-standard) infinite; }
+    @keyframes say2 { 0.0% { opacity: 0; transform: translateY(6px); } 14.15% { opacity: 0; transform: translateY(6px); } 15.12% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .say2 { animation: say2 41s var(--ease-standard) infinite; }
+    @keyframes making { 0.0% { opacity: 0; transform: translateY(6px); } 17.32% { opacity: 0; transform: translateY(6px); } 18.29% { opacity: 1; transform: none; } 22.44% { opacity: 1; transform: none; } 23.41% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .making { animation: making 41s var(--ease-standard) infinite; }
+    @keyframes profile { 0.0% { transform: translateY(100%); } 22.93% { transform: translateY(100%); } 24.87% { transform: none; } 80.49% { transform: none; } 81.71% { transform: translateY(100%); } 100.0% { transform: translateY(100%); } }
+    .ways .profile { animation: profile 41s var(--ease-standard) infinite; }
+    @keyframes pk1 { 0.0% { opacity: 0; transform: translateY(6px); } 25.86% { opacity: 0; transform: translateY(6px); } 26.83% { opacity: 1; transform: none; } 31.7% { opacity: 1; transform: none; } 32.68% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .pk1 { animation: pk1 41s var(--ease-standard) infinite; }
+    @keyframes pk2 { 0.0% { opacity: 0; transform: translateY(6px); } 31.7% { opacity: 0; transform: translateY(6px); } 32.68% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .pk2 { animation: pk2 41s var(--ease-standard) infinite; }
+    @keyframes matches { 0.0% { transform: translateX(100%); } 35.61% { transform: translateX(100%); } 37.56% { transform: none; } 80.49% { transform: none; } 81.71% { transform: translateX(100%); } 100.0% { transform: translateX(100%); } }
+    .ways .matches { animation: matches 41s var(--ease-standard) infinite; }
+    @keyframes mA { 0.0% { grid-template-rows: 0fr; opacity: 0; } 37.81% { grid-template-rows: 0fr; opacity: 0; } 39.02% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .mA { animation: mA 41s var(--ease-standard) infinite; }
+    @keyframes mB { 0.0% { grid-template-rows: 0fr; opacity: 0; } 39.76% { grid-template-rows: 0fr; opacity: 0; } 40.98% { grid-template-rows: 1fr; opacity: 1; } 47.07% { grid-template-rows: 1fr; opacity: 1; } 48.3% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .mB { animation: mB 41s var(--ease-standard) infinite; }
+    @keyframes mC { 0.0% { grid-template-rows: 0fr; opacity: 0; } 41.71% { grid-template-rows: 0fr; opacity: 0; } 42.93% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .mC { animation: mC 41s var(--ease-standard) infinite; }
+    @keyframes noB { 0.0% { opacity: 0; transform: translateY(6px); } 44.39% { opacity: 0; transform: translateY(6px); } 45.36% { opacity: 1; transform: none; } 47.07% { opacity: 1; transform: none; } 48.05% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .noB { animation: noB 41s var(--ease-standard) infinite; }
+    @keyframes yesA { 0.0% { opacity: 0; transform: translateY(6px); } 48.3% { opacity: 0; transform: translateY(6px); } 49.27% { opacity: 1; transform: none; } 50.97% { opacity: 1; transform: none; } 51.96% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .yesA { animation: yesA 41s var(--ease-standard) infinite; }
+    @keyframes sentA { 0.0% { opacity: 0; transform: translateY(6px); } 50.48% { opacity: 0; transform: translateY(6px); } 51.47% { opacity: 1; transform: none; } 55.13% { opacity: 1; transform: none; } 56.1% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .sentA { animation: sentA 41s var(--ease-standard) infinite; }
+    @keyframes bothA { 0.0% { opacity: 0; transform: translateY(6px); } 55.13% { opacity: 0; transform: translateY(6px); } 56.1% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .bothA { animation: bothA 41s var(--ease-standard) infinite; }
+    @keyframes btnsA { 0.0% { opacity: 0; transform: translateY(6px); } 38.05% { opacity: 0; transform: translateY(6px); } 39.02% { opacity: 1; transform: none; } 50.25% { opacity: 1; transform: none; } 51.22% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .btnsA { animation: btnsA 41s var(--ease-standard) infinite; }
+    @keyframes btnsC { 0.0% { opacity: 0; transform: translateY(6px); } 41.95% { opacity: 0; transform: translateY(6px); } 42.93% { opacity: 1; transform: none; } 80.49% { opacity: 1; transform: none; } 81.46% { opacity: 0; transform: none; } 100.0% { opacity: 0; transform: none; } }
+    .ways .btnsC { animation: btnsC 41s var(--ease-standard) infinite; }
+    @keyframes a1 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 64.63% { grid-template-rows: 0fr; opacity: 0; } 65.85% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a1 { animation: a1 41s var(--ease-standard) infinite; }
+    @keyframes a2 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 67.56% { grid-template-rows: 0fr; opacity: 0; } 68.78% { grid-template-rows: 1fr; opacity: 1; } 71.71% { grid-template-rows: 1fr; opacity: 1; } 72.92% { grid-template-rows: 0fr; opacity: 0; } 100.0% { grid-template-rows: 0fr; opacity: 0; } }
+    .ways .a2 { animation: a2 41s var(--ease-standard) infinite; }
+    @keyframes a3 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 70.97% { grid-template-rows: 0fr; opacity: 0; } 72.2% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a3 { animation: a3 41s var(--ease-standard) infinite; }
+    @keyframes a4 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 77.8% { grid-template-rows: 0fr; opacity: 0; } 79.03% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a4 { animation: a4 41s var(--ease-standard) infinite; }
+    @keyframes a5 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 80.74% { grid-template-rows: 0fr; opacity: 0; } 81.95% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a5 { animation: a5 41s var(--ease-standard) infinite; }
+    @keyframes a6 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 86.58% { grid-template-rows: 0fr; opacity: 0; } 87.81% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a6 { animation: a6 41s var(--ease-standard) infinite; }
+    @keyframes a7 { 0.0% { grid-template-rows: 0fr; opacity: 0; } 89.52% { grid-template-rows: 0fr; opacity: 0; } 90.73% { grid-template-rows: 1fr; opacity: 1; } 100.0% { grid-template-rows: 1fr; opacity: 1; } }
+    .ways .a7 { animation: a7 41s var(--ease-standard) infinite; }
+    @keyframes cast-phone { 0.0% { box-shadow: var(--cast); } 60.97% { box-shadow: var(--cast); } 62.43% { box-shadow: var(--none); } 98.54% { box-shadow: var(--none); } 100.0% { box-shadow: var(--cast); } }
+    .ways .s-phone .phone { animation: cast-phone 41s var(--ease-standard) infinite; }
+    @keyframes cast-ai { 0.0% { box-shadow: var(--none); } 61.96% { box-shadow: var(--none); } 63.42% { box-shadow: var(--cast); } 97.56% { box-shadow: var(--cast); } 99.02% { box-shadow: var(--none); } 100.0% { box-shadow: var(--none); } }
+    .ways .s-ai .window { animation: cast-ai 41s var(--ease-standard) infinite; }
+    @keyframes blink { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
+    .ways .typing i, .ways .busy { animation: blink 1s ease-in-out infinite; }
+    .ways .typing i:nth-child(2) { animation-delay: .2s; } .ways .typing i:nth-child(3) { animation-delay: .4s; }
+  }
+
+
+  /* Every section below the hero sits on a faint ink tint that lightly blurs the web behind it. */
+  .hero ~ .section { position: relative; }
+  .hero ~ .section::before { content: ""; position: absolute; inset: 0; z-index: -1;
+    background: color-mix(in srgb, var(--text-primary) 4%, transparent);
+    -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
+  .hidden-grid .actions { margin-top: var(--space-6); }
+  /* Arrows under the examples, to step to the one before or after; the loop carries on from there. */
+  .ways-stage { min-width: 0; }
+  .ways-nav { display: flex; justify-content: center; gap: var(--space-2); margin-top: calc(-1 * var(--space-4)); }
+  /* With reduced motion nothing plays: the arrows show each example still, as it ends. */
+  @media (prefers-reduced-motion: reduce) {
+    .ways[data-way="1"] .s-phone { transform: translateX(-115%); }
+    .ways[data-way="1"] .s-ai { transform: none; }
+  }
+</style>
+<meta name="belong-app" content="https://app.belong.one">
+</head>
+<body>
+<canvas class="web" aria-hidden="true"></canvas>
+<script>
+  /* The background web, drawn here from a fixed seed so it's the same on every visit. Points fill a volume, at least
+     GAP apart; each is joined to its three nearest within reach; about half the lines carry a pulse. Every frame the
+     cloud is turned (around its upright axis by how far the page has scrolled, either way, and a slow drift), then drawn in
+     perspective, nearer things larger and darker. The turning follows the scroll with some ease. With reduced motion
+     it's drawn once, still, and again only if the window changes size. */
+  (() => {
+    const canvas = document.querySelector(".web"), ctx = canvas.getContext("2d");
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let seed = 7;
+    const rand = () => {  // mulberry32: small, seeded, the same everywhere
+      seed = (seed + 0x6D2B79F5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const between = (a, b) => a + rand() * (b - a);
+    // The colors come from the tokens, read again whenever the system's theme changes (the ink is light on the dark theme).
+    const token = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    let INK, COLORS;
+    const colors = () => { INK = token("--text-primary"); COLORS = ["--accent-default", "--accent-ai", "--accent-olive"].map(token); };
+    colors();
+
+    // The cloud, in units of half the screen's longer side: a wide, deep box around the middle.
+    const X = 1.7, Y = 1.15, Z = 1.7, GAP = 0.3, pts = [];
+    for (let i = 0; i < 20000 && pts.length < 900; i++) {
+      const p = { x: between(-X, X), y: between(-Y, Y), z: between(-Z, Z), c: Math.floor(rand() * 3), r: between(0.8, 1.2) };
+      if (pts.every(q => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) > GAP)) pts.push(p);
+    }
+    const edges = [], seen = new Set();
+    pts.forEach((a, i) => {
+      pts.map((b, j) => [Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), j]).sort((p, q) => p[0] - q[0]).slice(1, 4).forEach(([d, j]) => {
+        const k = Math.min(i, j) + "-" + Math.max(i, j);
+        if (d < GAP * 2.2 && !seen.has(k)) {
+          seen.add(k);
+          const flip = rand() < 0.5, period = d * 9 + between(1.5, 4.5);
+          edges.push({ a: flip ? j : i, b: flip ? i : j, pulse: rand() < 0.5, period, phase: between(0, period) });
+        }
+      });
+    });
+
+    const F = 2.9;  // the camera's distance from the middle of the cloud
+    let w, h, unit, dpr, scrolled = 0, goal = 0;
+    const size = () => {
+      dpr = Math.min(devicePixelRatio || 1, 2);
+      w = innerWidth; h = innerHeight; unit = Math.max(w, h) / 2;
+      canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    const draw = time => {
+      const yaw = 0.5 + scrolled * 0.4 + (still ? 0 : time * 0.00001), pitch = 0.22;
+      const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const near = F - Z, far = F + Z;
+      const at = pts.map(p => {
+        const x = p.x * cy + p.z * sy, z1 = -p.x * sy + p.z * cy;
+        const y = p.y * cp - z1 * sp, z = p.y * sp + z1 * cp;
+        const d = F + z, s = F / Math.max(d, 0.2);
+        return { x: w / 2 + x * s * unit, y: h / 2 + y * s * unit, s, k: Math.min(1, Math.max(0, (far - d) / (far - near))), ok: d > 0.35 };
+      });
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = ctx.fillStyle = INK;
+      for (const e of edges) {
+        const a = at[e.a], b = at[e.b];
+        if (!a.ok || !b.ok) continue;
+        const k = (a.k + b.k) / 2;
+        ctx.globalAlpha = 0.05 + 0.3 * k * k;
+        ctx.lineWidth = 0.4 + 1.4 * k;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        if (still || !e.pulse) continue;
+        // A pulse: the line swells, thickest in the middle and tapering to nothing, travels along it, then rests.
+        const u = ((time / 1000 + e.phase) % e.period) / (e.period * 0.6);
+        if (u >= 1) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy);
+        if (len < 4) continue;
+        const ux = dx / len, uy = dy / len, mx = a.x + dx * u, my = a.y + dy * u;
+        const half = Math.min(36, Math.max(6, len * 0.12)) * (0.6 + 0.6 * k), wide = (1 + 3 * k) * 2;
+        ctx.globalAlpha = (0.08 + 0.4 * k * k) * Math.sin(Math.PI * u);
+        ctx.beginPath();
+        ctx.moveTo(mx - ux * half, my - uy * half);
+        ctx.quadraticCurveTo(mx - uy * wide, my + ux * wide, mx + ux * half, my + uy * half);
+        ctx.quadraticCurveTo(mx + uy * wide, my - ux * wide, mx - ux * half, my - uy * half);
+        ctx.fill();
+      }
+      pts.forEach((p, i) => {
+        const q = at[i];
+        if (!q.ok) return;
+        ctx.globalAlpha = 0.25 + 0.75 * q.k;
+        ctx.fillStyle = COLORS[p.c];
+        ctx.beginPath(); ctx.arc(q.x, q.y, Math.min(9, (1 + 2.6 * q.k) * p.r * q.s), 0, 2 * Math.PI); ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+    };
+    size();
+    addEventListener("resize", () => { size(); if (still) draw(0); });
+    if (still) { draw(0); return; }
+    // The cloud turns by how far the page has scrolled, either way, so scrolling back up keeps it turning onward.
+    let last = scrollY;
+    addEventListener("scroll", () => {
+      const room = document.documentElement.scrollHeight - innerHeight;
+      if (room > 0) goal += Math.abs(scrollY - last) / room;
+      last = scrollY;
+    }, { passive: true });
+    const frame = time => {
+      scrolled += (goal - scrolled) * 0.06;
+      draw(time);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  })();
+</script>
+<header class="site-top">
+  <div class="wrap">
+    <a class="logo" href="./"><img src="ds/logo/belong-wordmark-small-ink.svg" alt="Belong" class="on-light" width="90" height="26"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="Belong" class="on-dark" width="90" height="26"></a>
+    <nav aria-label="Site">
+      <a href="use.html">Usage</a>
+      <a href="signin.html" id="nav-signin">Sign in</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <div class="rise">
+        <h1 id="hero-title" class="display-xl">Meet the people looking for <span class="drop-coral">you</span></h1>
+        <p class="lead">What are you looking for? Belong finds close matches, and you meet only when you both say yes.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section ways-section" aria-labelledby="use-title">
+    <div class="wrap hidden-grid">
+      <div>
+        <h2 id="use-title" class="display-m">Belong your way</h2>
+        <p>Use the Belong app, or ask the AI you already use. It's the same Belong wherever you are: the same listing, the same matches, the same yes on both sides.</p>
+        <p>Your AI drafts your listing, and you choose what's shown. Hidden details still help find the right people, and are never shown to anyone you match with or to any app.</p>
+        <p>Belong runs the matching, so it can see what it holds. It keeps as little as it can.</p>
+        <div class="actions"><a class="btn lg secondary" href="use.html">Ways to Belong</a></div>
+      </div>
+      <div class="ways-stage">
+      <figure class="ways" role="img" aria-label="Two ways to use Belong, on a loop. Belong App: on a phone, a person tells their AI they're looking for a technical co-founder for a health-tech company in Berlin and keeps their age for matching only; their profile appears with the age hidden, used for matching and never shown; three matches come in; they pass on one and say yes to another; once both say yes they're introduced. Then Belong through LLM: in a chat with their own LLM, it uses Belong to file the same listing with the age hidden, finds the matches and says yes for them.">
+        <div class="slide s-phone" aria-hidden="true"><p class="eyebrow way">Belong App</p><div class="phone">
+        <div class="bar"><span>9:41</span><span class="notch"></span><span>100%</span></div>
+        <div class="top">
+          <img src="ds/logo/belong-wordmark-small-ink.svg" alt="" class="on-light" width="59" height="17"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="" class="on-dark" width="59" height="17">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
+        </div>
+        <div class="screen">
+          <div class="chat">
+            <p class="eyebrow">New listing</p>
+            <p class="msg me say1">I'm looking for a technical co-founder for a health-tech company, in person in Berlin.</p>
+            <div class="turn"><p class="msg ai typing typing1"><i></i><i></i><i></i></p>
+              <p class="msg ai ask">Got it. Should your age be shown, or used only for matching?</p></div>
+            <p class="msg me say2">Only for matching.</p>
+            <p class="making">Putting your profile together</p>
+          </div>
+          <div class="profile">
+            <div class="hello">
+              <div class="hello-head"><span class="mono">J</span><p class="name">Hi, I'm <span class="drop-coral">Jo</span>.</p></div>
+              <p class="words">I'm looking for <span class="word">a technical co-founder</span> for <span class="word">a health-tech company</span>, <span class="word">in person</span> in <span class="word">Berlin</span>.</p>
+            </div>
+            <div class="facts">
+              <div class="fact"><span class="label">Looking for</span><span>Co-founder</span></div>
+              <div class="fact"><span class="label">Where</span><span>Berlin, in person</span></div>
+            </div>
+            <div class="hidden-band">
+              <div class="head"><span class="label">Only you can see this</span><span class="badge ai">Hidden</span></div>
+              <div class="body-s">Age: 50 to 54</div>
+              <span class="hidden-note">Used for matching, never shown</span>
+            </div>
+            <div class="live"><span class="badge olive">Matching</span> Live now</div>
+            <div class="peek"><span class="handle"></span>
+              <div class="slot"><p class="msg ai pk1">You're live. I'll tell you when someone fits.</p>
+                <p class="msg ai pk2">Three people match so far. Have a look when you're ready.</p></div></div>
+          </div>
+          <div class="matches">
+            <div class="list">
+              <p class="eyebrow">Your matches</p>
+              <div class="grow mA"><div><div class="mcard">
+                <div class="fact"><span class="label">Looking for</span><span>A co-founder to start a health app</span></div>
+                <div class="fact"><span class="label">Where</span><span>Berlin, in person</span></div>
+                <p class="why">You both want to start a health-tech company in Berlin.</p>
+                <div class="end"><div class="btns btnsA"><span class="btn secondary sm">Not now</span><span class="btn sm">Yes<i class="ring yesA"></i></span></div>
+                  <p class="note sentA">You said yes. Waiting for them.</p>
+                  <p class="note bothA"><span class="badge ai">Introduced</span> You both said yes.</p></div></div></div></div>
+              <div class="grow mB"><div><div class="mcard">
+                <div class="fact"><span class="label">Looking for</span><span>A designer for a fitness app</span></div>
+                <div class="fact"><span class="label">Where</span><span>Berlin, remote</span></div>
+                <p class="why">You're both building in health, in Berlin.</p>
+                <div class="end"><div class="btns"><span class="btn secondary sm">Not now<i class="ring noB"></i></span><span class="btn sm">Yes</span></div></div></div></div></div>
+              <div class="grow mC"><div><div class="mcard">
+                <div class="fact"><span class="label">Looking for</span><span>A technical partner for a clinic tool</span></div>
+                <div class="fact"><span class="label">Where</span><span>Berlin, in person</span></div>
+                <p class="why">You both want a technical co-founder in Berlin.</p>
+                <div class="end"><div class="btns btnsC"><span class="btn secondary sm">Not now</span><span class="btn sm">Yes</span></div></div></div></div></div>
+            </div>
+            <div class="tabbar"><span class="on">Belong.</span><span>Found.</span></div>
+          </div>
+        </div>
+        </div></div>
+        <div class="slide s-ai" aria-hidden="true"><p class="eyebrow way">Belong through LLM</p><div class="window dark">
+          <div class="chrome"><span class="lights"><i></i><i></i><i></i></span><span class="spark"></span> Your LLM</div>
+          <div class="convo">
+            <div class="grow a1"><div><p class="msg me">Find me a technical co-founder for a health-tech company, in person in Berlin. Keep my age hidden.</p></div></div>
+            <div class="grow a2"><div><span class="uses busy"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="" width="38" height="11"> Filing your listing</span></div></div>
+            <div class="grow a3"><div><span class="uses"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="" width="38" height="11"> Listing filed</span><p class="said">You're live on Belong. Your age is hidden: it's used for matching and never shown.</p></div></div>
+            <div class="grow a4"><div><p class="msg me">Any matches yet?</p></div></div>
+            <div class="grow a5"><div><span class="uses"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="" width="38" height="11"> Checked your matches</span><p class="said">Three so far. The closest is also starting a health app, in person in Berlin. Shall I say yes?</p></div></div>
+            <div class="grow a6"><div><p class="msg me">Yes.</p></div></div>
+            <div class="grow a7"><div><span class="uses"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="" width="38" height="11"> Said yes</span><div class="card"><div class="head"><span class="label">Your match</span><span class="badge ai">Introduced</span></div>
+              <span class="said">You both said yes. You can say hello now.</span></div></div></div>
+          </div>
+          <div class="box">Message your LLM</div>
+        </div></div>
+      </figure>
+        <div class="ways-nav">
+          <button type="button" class="ways-step" data-step="-1" aria-label="Previous example"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+          <button type="button" class="ways-step" data-step="1" aria-label="Next example"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <a class="logo" href="./"><img src="ds/logo/belong-wordmark-small-cream.svg" alt="Belong" width="48" height="14"></a>
+  </div>
+</footer>
+<script>
+  /* A link to a section on the same page glides there, off at full speed and slowing
+     as it arrives, taking longer the further it goes. The section then takes focus, so
+     the keyboard carries on from there. With reduced motion the browser's own jump is left alone. */
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const ease = t => 1 - Math.pow(1 - t, 3);
+    let run = 0;
+    document.addEventListener("click", event => {
+      const link = event.target.closest('a[href^="#"], a[href^="./#"]');
+      if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const id = decodeURIComponent(link.getAttribute("href").split("#")[1] || "");
+      const target = id && document.getElementById(id);
+      if (!target || link.pathname !== location.pathname) return;
+      event.preventDefault();
+      const margin = parseFloat(getComputedStyle(target).scrollMarginTop) || 0;  // room for a pinned top bar
+      const from = scrollY, to = Math.min(target.getBoundingClientRect().top + scrollY - margin,
+        document.documentElement.scrollHeight - innerHeight);
+      const time = Math.min(1400, Math.max(600, Math.abs(to - from) * 0.7)), start = performance.now(), mine = ++run;
+      const step = now => {
+        if (mine !== run) return;  // a newer click took over
+        const t = Math.min(1, (now - start) / time);
+        scrollTo(0, from + (to - from) * ease(t));
+        if (t < 1) requestAnimationFrame(step);
+        else {
+          history.pushState(null, "", "#" + id);
+          if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
+          target.focus({ preventScroll: true });
+        }
+      };
+      requestAnimationFrame(step);
+    });
+    // A wheel or touch while gliding hands the scroll back to the person.
+    for (const type of ["wheel", "touchstart", "keydown"]) addEventListener(type, () => { run++; }, { passive: true });
+  }
+</script>
+<script>
+  /* The arrows under the examples. While the loop plays, next moves it to the swipe into the following example; back
+     moves it to the start of the one before and swipes that in from the left, the way it went. Either way the loop
+     carries on from there. With reduced motion they show each example still. */
+  (() => {
+    const ways = document.querySelector(".ways"), T = 41;
+    const SWIPES = [40, 25], STARTS = [0, 26];  // seconds: the swipe into each example, and when it's fully in
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const playing = () => [ways, ...ways.querySelectorAll("*")].flatMap(el => el.getAnimations())
+      .filter(a => a.animationName && a.animationName !== "blink");  // the loop's own, not a swipe made here
+    let shown = 0;
+    document.querySelectorAll(".ways-step").forEach(button => button.addEventListener("click", () => {
+      const step = Number(button.dataset.step);
+      if (still) {
+        shown = (shown + step + 2) % 2;
+        ways.dataset.way = shown;
+        return;
+      }
+      const all = playing();
+      if (!all.length) return;
+      const now = (all[0].currentTime / 1000) % T, at = now < 25 ? 0 : now < 40 ? 1 : 0;
+      const next = (at + step + 2) % 2, to = step > 0 ? SWIPES[next] : STARTS[next], base = all[0].currentTime - now * 1000;
+      for (const a of all) a.currentTime = base + to * 1000;
+      if (step < 0) {  // back: the one on screen leaves to the right, the one before comes in from the left
+        const slides = ways.querySelectorAll(".slide"), timing = { duration: 1000, easing: "cubic-bezier(0.33, 1, 0.68, 1)" };
+        slides[at].animate([{ transform: "none" }, { transform: "translateX(115%)" }], timing);
+        slides[next].animate([{ transform: "translateX(-115%)" }, { transform: "none" }], timing);
+      }
+    }));
+  })();
+</script>
+<script>
+  /* Signed in at the account site? The nav's Sign in becomes the account menu: Account (this site's own account page),
+     Web app, Admin (staff accounts only) and Log out. Only asks the app's whoami, which answers this site's own address alone (signed in
+     or not, staff or not); nothing is read or kept here. Log out ends this browser's session at the app. */
+  (async () => {
+    const m = document.querySelector('meta[name="belong-app"]'), a = document.getElementById("nav-signin");
+    if (!m || !a) return;
+    const APP = m.content;
+    let me;
+    try {
+      const r = await fetch(APP + "/auth/whoami", { credentials: "include" });
+      if (!r.ok) return;
+      me = await r.json();
+    } catch (_) { return; /* the app is unreachable: keep Sign in */ }
+    if (!me || !me.signed_in) return;
+    const wrap = document.createElement("div");
+    wrap.className = "acct";
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "menu-btn"; btn.id = "acct-btn";
+    btn.setAttribute("aria-label", "Menu"); btn.setAttribute("aria-haspopup", "true"); btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-controls", "acct-menu");
+    btn.innerHTML = "<span></span><span></span><span></span>";
+    const menu = document.createElement("div");
+    menu.className = "acct-menu"; menu.id = "acct-menu"; menu.hidden = true;
+    const items = [["Account", "account.html"], ["Web app", APP + "/"]];
+    if (me.staff) items.push(["Admin", APP + "/staff"]);
+    for (const [label, href] of items) {
+      const link = document.createElement("a");
+      link.href = href; link.textContent = label;
+      menu.append(link);
+    }
+    const out = document.createElement("button");
+    out.type = "button"; out.className = "sep"; out.id = "acct-logout"; out.textContent = "Log out";
+    menu.append(out);
+    wrap.append(btn, menu);
+    a.replaceWith(wrap);
+    const show = open => { menu.hidden = !open; btn.setAttribute("aria-expanded", String(open)); };
+    btn.addEventListener("click", e => { e.stopPropagation(); show(menu.hidden); if (!menu.hidden) menu.querySelector("a").focus(); });
+    document.addEventListener("click", e => { if (!wrap.contains(e.target)) show(false); });
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && !menu.hidden) { show(false); btn.focus(); } });
+    out.addEventListener("click", async () => {
+      try {
+        await fetch(APP + "/auth/logout", { method: "POST", credentials: "include",
+                                            headers: { "Content-Type": "application/json" }, body: "{}" });
+      } catch (_) { /* reload all the same: the menu shows what the app says */ }
+      location.reload();
+    });
+  })();
+</script>
+</body>
+</html>
